@@ -148,6 +148,44 @@ data class HelpSubmissionItem(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Serializable
+data class StudentProfile(
+    val displayName: String = "",
+    val photoUrl: String = "",
+    val regNo: String = "",
+    val bloodGroup: String = "",
+    val homeDistrict: String = "",
+    val residence: String = "",
+    val phone: String = "",
+    val bio: String = "",
+    val batch: String = "SUST 36th · GEB 22nd"
+)
+
+@Serializable
+data class AppReleaseInfo(
+    val latestVersionCode: Long = 1L,
+    val latestVersionName: String = "1.0",
+    val releaseNotes: String = "",
+    val downloadUrl: String = "https://github.com/sdshantodas1010-spec/app/releases/download/v1.0-latest/GENESIS-22.apk",
+    val mandatory: Boolean = false,
+    val source: String = "cloud" // "cloud" or "github"
+)
+
+data class MemberProfileSummary(
+    val uid: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val photoUrl: String = "",
+    val regNo: String = "",
+    val bloodGroup: String = "",
+    val homeDistrict: String = "",
+    val residence: String = "",
+    val phone: String = "",
+    val bio: String = "",
+    val appVersion: String = "",
+    val lastSeenMillis: Long = 0L
+)
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>

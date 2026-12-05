@@ -18,6 +18,14 @@
           "type": "string",
           "description": "Display name shown in the student workspace."
         },
+        "photoUrl": {
+          "type": "string",
+          "description": "Google profile photo URL."
+        },
+        "profile": {
+          "type": "object",
+          "description": "Student academic profile metadata (regNo, bloodGroup, homeDistrict, residence, phone, bio)."
+        },
         "planner": {
           "type": "object",
           "description": "Student planner object containing exams, tasks, att, and focus."
@@ -42,6 +50,28 @@
         }
       },
       "required": ["uid", "email", "planner", "gpa", "scheduleNotes", "createdAt", "updatedAt"]
+    },
+    "MemberProfile": {
+      "title": "MemberProfile",
+      "description": "Auto-created student profile populated on Google Sign-In for personal identity and admin batch directory.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "regNo": { "type": "string" },
+        "bloodGroup": { "type": "string" },
+        "homeDistrict": { "type": "string" },
+        "residence": { "type": "string" },
+        "phone": { "type": "string" },
+        "bio": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "updatedAt"]
     },
     "AdminRecord": {
       "title": "AdminRecord",
@@ -68,7 +98,7 @@
     },
     "HubPublicSnapshot": {
       "title": "HubPublicSnapshot",
-      "description": "Admin-published department notices, routine, bus banner state, and batch fund summary.",
+      "description": "Admin-published department notices, routine, bus banner state, batch fund summary, and app release metadata.",
       "type": "object",
       "properties": {
         "notices": {
@@ -86,6 +116,10 @@
         "funds": {
           "type": "object",
           "description": "Batch funds ledger containing config, contributions, and expenses."
+        },
+        "appRelease": {
+          "type": "object",
+          "description": "Admin-published latest Android APK version, changelog, and download URL."
         },
         "updatedByUid": {
           "type": "string"
@@ -140,7 +174,11 @@
   "firestore": {
     "/students/{userId}": {
       "schema": { "$ref": "#/entities/StudentWorkspace" },
-      "description": "Owner-isolated student planner, attendance, GPA, and schedule notes."
+      "description": "Owner-isolated student planner, attendance, GPA, profile, and schedule notes."
+    },
+    "/member_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/MemberProfile" },
+      "description": "Auto-created student profile directory (owner read/write, admin listable)."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
@@ -148,7 +186,7 @@
     },
     "/hub_public/{docId}": {
       "schema": { "$ref": "#/entities/HubPublicSnapshot" },
-      "description": "Admin-managed department notices, bus banner, routine, and batch funds."
+      "description": "Admin-managed department notices, bus banner, routine, batch funds, and app release config."
     },
     "/help_submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/HelpSubmission" },

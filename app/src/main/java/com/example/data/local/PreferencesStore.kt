@@ -10,6 +10,7 @@ import com.example.data.model.DnaCardState
 import com.example.data.model.ExamHistoryEntry
 import com.example.data.model.GpaState
 import com.example.data.model.PlannerState
+import com.example.data.model.StudentProfile
 import com.example.data.model.WrongQuestionEntry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -29,7 +30,8 @@ data class LocalPrefsSnapshot(
     val wrongLog: List<WrongQuestionEntry> = emptyList(),
     val examHistory: List<ExamHistoryEntry> = emptyList(),
     val coverMaker: CoverMakerState = CoverMakerState(),
-    val dnaCard: DnaCardState = DnaCardState()
+    val dnaCard: DnaCardState = DnaCardState(),
+    val profile: StudentProfile = StudentProfile()
 )
 
 class PreferencesStore(context: Context) {
@@ -52,6 +54,7 @@ class PreferencesStore(context: Context) {
         val EXAM_HIST = stringPreferencesKey("exam_history")
         val COVER_MAKER = stringPreferencesKey("cover_maker")
         val DNA_CARD = stringPreferencesKey("dna_card")
+        val PROFILE = stringPreferencesKey("student_profile")
     }
 
     val prefsFlow: Flow<LocalPrefsSnapshot> = appContext.dataStore.data.map { p ->
@@ -67,7 +70,8 @@ class PreferencesStore(context: Context) {
             wrongLog = decodeOrDefault(p[Keys.WRONG_LOG], emptyList()),
             examHistory = decodeOrDefault(p[Keys.EXAM_HIST], emptyList()),
             coverMaker = decodeOrDefault(p[Keys.COVER_MAKER], CoverMakerState()),
-            dnaCard = decodeOrDefault(p[Keys.DNA_CARD], DnaCardState())
+            dnaCard = decodeOrDefault(p[Keys.DNA_CARD], DnaCardState()),
+            profile = decodeOrDefault(p[Keys.PROFILE], StudentProfile())
         )
     }
 
@@ -117,6 +121,10 @@ class PreferencesStore(context: Context) {
 
     suspend fun setDnaCard(state: DnaCardState) {
         appContext.dataStore.edit { it[Keys.DNA_CARD] = json.encodeToString(state) }
+    }
+
+    suspend fun setProfile(profile: StudentProfile) {
+        appContext.dataStore.edit { it[Keys.PROFILE] = json.encodeToString(profile) }
     }
 
     private inline fun <reified T> decodeOrDefault(raw: String?, fallback: T): T {

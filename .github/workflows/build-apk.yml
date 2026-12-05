@@ -119,12 +119,23 @@ jobs:
           name: GENESIS-22-APK
           path: GENESIS-22.apk
 
+      - name: Read App Version Metadata
+        id: app_ver
+        run: |
+          VER_CODE=$(grep -oE 'versionCode[[:space:]]*=[[:space:]]*[0-9]+' app/build.gradle.kts | grep -oE '[0-9]+' | head -n1 || echo "1")
+          VER_NAME=$(grep -oE 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | head -n1 || echo "1.0")
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+
       - name: Publish Free Release on GitHub
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0-latest
-          name: GENESIS 22 Android App (APK)
-          body: Direct APK download for GENESIS 22 (SUST GEB 22nd Batch). Download GENESIS-22.apk below and install on Android.
+          name: GENESIS 22 v${{ steps.app_ver.outputs.version_name }} (build:${{ steps.app_ver.outputs.version_code }})
+          body: |
+            GENESIS 22 Android App [v${{ steps.app_ver.outputs.version_name }} | build:${{ steps.app_ver.outputs.version_code }}]
+            SUST Genetic Engineering & Biotechnology (36th Batch · GEB 22nd).
+            Download GENESIS-22.apk below to install or update directly on Android.
           files: GENESIS-22.apk
           overwrite_files: true

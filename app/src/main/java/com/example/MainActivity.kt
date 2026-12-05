@@ -28,6 +28,7 @@ import com.example.data.local.PreferencesStore
 import com.example.data.local.SeedDataLoader
 import com.example.data.remote.FirebaseHubRepository
 import com.example.ui.navigation.AppRoute
+import com.example.ui.screens.AppUpdateModalDialog
 import com.example.ui.screens.AcademicHubScreen
 import com.example.ui.screens.BoardScreen
 import com.example.ui.screens.BusScreen
@@ -39,11 +40,13 @@ import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.GenesisAppScaffold
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TeachersScreen
 import com.example.ui.state.MainViewModel
 import com.example.ui.theme.GenesisTheme
+import com.example.util.AppUpdateChecker
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
@@ -72,6 +75,7 @@ class MainActivity : ComponentActivity() {
                             userId = user.uid,
                             userEmail = user.email.orEmpty(),
                             userDisplayName = user.displayName.orEmpty(),
+                            userPhotoUrl = user.photoUrl?.toString().orEmpty(),
                             widthSizeClass = widthSizeClass,
                             prefsStore = prefsStore
                         )
@@ -87,12 +91,14 @@ private fun AuthenticatedAppRoot(
     userId: String,
     userEmail: String,
     userDisplayName: String,
+    userPhotoUrl: String,
     widthSizeClass: androidx.compose.material3.windowsizeclass.WindowWidthSizeClass,
     prefsStore: PreferencesStore
 ) {
     val context = LocalContext.current
     val seedData = remember(context) { SeedDataLoader.load(context) }
     val repository = remember(context) { FirebaseHubRepository(context.applicationContext) }
+    val installedVersion = remember(context) { AppUpdateChecker.getInstalledVersion(context.applicationContext) }
 
     val viewModel: MainViewModel = viewModel(
         key = userId,
@@ -103,6 +109,9 @@ private fun AuthenticatedAppRoot(
                     currentUserId = userId,
                     userEmail = userEmail,
                     userDisplayName = userDisplayName,
+                    userPhotoUrl = userPhotoUrl,
+                    installedVersionCode = installedVersion.versionCode,
+                    installedVersionName = installedVersion.versionName,
                     seedData = seedData,
                     prefsStore = prefsStore,
                     repository = repository
@@ -138,7 +147,11 @@ private fun AuthenticatedAppRoot(
             modifier = Modifier.padding(innerPadding)
         ) {
             composable<AppRoute.Home> {
-                HomeScreen(uiState = uiState, onNavigate = navigateTo)
+                HomeScreen(
+                    uiState = uiState,
+                    onNavigate = navigateTo,
+                    onOpenUpdateDialog = viewModel::openUpdateDialogAgain
+                )
             }
             composable<AppRoute.Schedule> {
                 ScheduleScreen(uiState = uiState, viewModel = viewModel)
@@ -179,9 +192,27 @@ private fun AuthenticatedAppRoot(
             composable<AppRoute.Gallery> {
                 GalleryScreen(uiState = uiState)
             }
+            composable<AppRoute.Profile> {
+                ProfileScreen(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onNavigate = navigateTo
+                )
+            }
             composable<AppRoute.Settings> {
-                SettingsScreen(uiState = uiState, viewModel = viewModel)
+                SettingsScreen(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onOpenProfile = { navigateTo(AppRoute.Profile) }
+                )
             }
         }
+    }
+
+    if (uiState.appUpdate.updateAvailable && !uiState.appUpdate.dialogDismissed) {
+        AppUpdateModalDialog(
+            uiState = uiState,
+            onDismiss = viewModel::dismissUpdateDialog
+        )
     }
 }

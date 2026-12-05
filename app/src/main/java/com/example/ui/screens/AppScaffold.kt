@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Calculate
@@ -149,6 +150,7 @@ fun GenesisAppScaffold(
 
     val moreItems = remember {
         listOf(
+            MoreMenuItem(AppRoute.Profile, Icons.Outlined.AccountCircle, "My Profile", "আমার প্রোফাইল"),
             MoreMenuItem(AppRoute.Board, Icons.Outlined.Campaign, "Notices", "নোটিশ বোর্ড"),
             MoreMenuItem(AppRoute.Library, Icons.AutoMirrored.Outlined.MenuBook, "Library", "লাইব্রেরি"),
             MoreMenuItem(AppRoute.CoverMaker, Icons.Outlined.Description, "Cover Maker", "কভার পেজ"),
@@ -294,6 +296,25 @@ fun GenesisAppScaffold(
                                 imageVector = if (uiState.prefs.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                                 contentDescription = uiState.t("Switch theme", "থিম বদলান")
                             )
+                        }
+                        IconButton(
+                            onClick = { onNavigate(AppRoute.Profile) },
+                            modifier = Modifier.testTag("top_profile_avatar_btn")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (uiState.appUpdate.updateAvailable) {
+                                        Badge()
+                                    }
+                                }
+                            ) {
+                                val prof = uiState.effectiveProfile
+                                StudentAvatar(
+                                    photoUrl = prof.photoUrl,
+                                    displayName = prof.displayName,
+                                    size = 30.dp
+                                )
+                            }
                         }
                     }
                 )
@@ -509,6 +530,7 @@ private fun GlobalSearchDialog(
 
         // Quick tools
         val tools = listOf(
+            GlobalSearchHit("Tool", "My Profile & Update Checker", "Auto Google profile, admin members & APK updates", AppRoute.Profile),
             GlobalSearchHit("Tool", "Course Syllabus", "1-1 to 4-2 OBE Curriculum", AppRoute.Academic(AcademicTab.SYLLABUS.key)),
             GlobalSearchHit("Tool", "Study Planner & Attendance", "Pomodoro, tasks, 75% advisor", AppRoute.Academic(AcademicTab.PLANNER.key)),
             GlobalSearchHit("Tool", "GPA / CGPA Calculator", "SUST grading scale & trend", AppRoute.Academic(AcademicTab.GPA.key)),

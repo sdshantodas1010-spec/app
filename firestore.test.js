@@ -193,6 +193,58 @@ test("Hub public snapshot: signed-in student reads, only verified admin writes",
     })
   );
 
-  await assertSucceeds(adminDb.collection("hub_public").doc("live_state").set(payload));
+  await assertSucceeds(adminDb.collection("hub_public").doc("live_state").set({
+    ...payload,
+    appRelease: {
+      latestVersionCode: 2,
+      latestVersionName: "1.1",
+      releaseNotes: "Auto Profile & Update Checker",
+      downloadUrl: "https://github.com/sdshantodas1010-spec/app/releases/latest",
+      mandatory: false,
+    },
+  }));
   await assertSucceeds(studentDb.collection("hub_public").doc("live_state").get());
+});
+
+test("Member profiles: auto-created by owner, private from peers, listable only by verified admin", async () => {
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, { email: "alice@student.sust.edu", email_verified: true })
+    .firestore();
+  const bobDb = testEnv
+    .authenticatedContext(BOB_UID, { email: "bob@student.sust.edu", email_verified: true })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext("admin_uid_01", { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const ts = new Date(Date.now() - 2000);
+  await assertSucceeds(
+    aliceDb.collection("member_profiles").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      email: "alice@student.sust.edu",
+      displayName: "Alice",
+      photoUrl: "https://example.com/a.jpg",
+      regNo: "2025512001",
+      bloodGroup: "O+",
+      appVersion: "1.0 (1)",
+      createdAt: ts,
+      lastSeenAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Peers cannot read or list other student profiles
+  await assertFails(bobDb.collection("member_profiles").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("member_profiles").get());
+
+  // Owner can update own profile; uid cannot be spoofed
+  await assertSucceeds(
+    aliceDb.collection("member_profiles").doc(ALICE_UID).update({
+      bloodGroup: "A+",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Admin can list all member profiles for developer dashboard
+  await assertSucceeds(adminDb.collection("member_profiles").get());
 });

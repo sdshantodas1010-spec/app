@@ -402,11 +402,13 @@ fun GalleryScreen(uiState: MainUiState) {
 @Composable
 fun SettingsScreen(
     uiState: MainUiState,
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    onOpenProfile: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val prof = uiState.effectiveProfile
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -443,18 +445,38 @@ fun SettingsScreen(
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(uiState.t("Google Cloud Account", "গুগল ক্লাউড অ্যাকাউন্ট"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(uiState.userDisplayName.ifBlank { "GENESIS 22 Student" }, fontWeight = FontWeight.SemiBold)
-                        Text(uiState.userEmail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (uiState.isAdmin) {
-                            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                Text("Admin Verified", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StudentAvatar(
+                                photoUrl = prof.photoUrl,
+                                displayName = prof.displayName,
+                                size = 48.dp
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(prof.displayName, fontWeight = FontWeight.SemiBold)
+                                Text(uiState.userEmail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            if (uiState.isAdmin) {
+                                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(6.dp)) {
+                                    Text("Admin", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                                }
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenProfile,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_open_profile_btn")
+                        ) {
+                            Text(uiState.t("Open Full Profile & Directory", "প্রোফাইল ও মেম্বার ডিরেক্টরি খুলুন"))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = viewModel::syncNow,
                                 enabled = !uiState.isSyncing,
-                                modifier = Modifier.testTag("settings_sync_now_btn")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_sync_now_btn")
                             ) {
                                 Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -465,7 +487,9 @@ fun SettingsScreen(
                                     signOutWithCleanup(credentialManager = credentialManager, scope = scope)
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                modifier = Modifier.testTag("settings_sign_out_btn")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_sign_out_btn")
                             ) {
                                 Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -477,9 +501,17 @@ fun SettingsScreen(
             }
 
             item {
+                AppUpdateCheckerCard(
+                    uiState = uiState,
+                    onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                    onOpenUpdateDialog = { viewModel.openUpdateDialogAgain() }
+                )
+            }
+
+            item {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("GENESIS 22 · Native Android", fontWeight = FontWeight.Bold)
+                        Text("GENESIS 22 · Native Android v${uiState.appUpdate.installedName}", fontWeight = FontWeight.Bold)
                         Text(
                             "Genetic Engineering and Biotechnology (GEB), SUST 36th Batch · 22nd Batch Hub. Offline-first curriculum, bus schedule & tools bundled.",
                             style = MaterialTheme.typography.bodySmall,

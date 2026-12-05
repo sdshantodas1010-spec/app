@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.LocalPrefsSnapshot
 import com.example.data.local.PreferencesStore
+import com.example.data.model.AppReleaseInfo
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.BusNoticeBanner
 import com.example.data.model.CoverMakerState
@@ -17,14 +18,17 @@ import com.example.data.model.FundsData
 import com.example.data.model.GpaState
 import com.example.data.model.HelpSubmissionItem
 import com.example.data.model.HubSeedData
+import com.example.data.model.MemberProfileSummary
 import com.example.data.model.NoticeItem
 import com.example.data.model.PlannerExam
 import com.example.data.model.PlannerState
 import com.example.data.model.PlannerTask
 import com.example.data.model.RoutineData
 import com.example.data.model.SavedSemester
+import com.example.data.model.StudentProfile
 import com.example.data.model.WrongQuestionEntry
 import com.example.data.remote.FirebaseHubRepository
+import com.example.util.AppUpdateChecker
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -32,9 +36,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -57,10 +62,25 @@ data class FocusTimerUiState(
     val isRunning: Boolean = false
 )
 
+data class AppUpdateUiState(
+    val installedCode: Long = 1L,
+    val installedName: String = "1.0",
+    val cloudRelease: AppReleaseInfo? = null,
+    val githubRelease: AppReleaseInfo? = null,
+    val latestRelease: AppReleaseInfo? = null,
+    val updateAvailable: Boolean = false,
+    val isChecking: Boolean = false,
+    val lastCheckedMillis: Long = 0L,
+    val dialogDismissed: Boolean = false,
+    val checkError: String? = null,
+    val statusMessage: String? = null
+)
+
 data class MainUiState(
     val currentUserId: String = "",
     val userEmail: String = "",
     val userDisplayName: String = "",
+    val userPhotoUrl: String = "",
     val isAdmin: Boolean = false,
     val seed: HubSeedData = HubSeedData(),
     val prefs: LocalPrefsSnapshot = LocalPrefsSnapshot(),
@@ -68,7 +88,10 @@ data class MainUiState(
     val routine: RoutineData = RoutineData(),
     val busNotice: BusNoticeBanner? = null,
     val funds: FundsData = FundsData(),
+    val cloudAppRelease: AppReleaseInfo? = null,
     val helpSubmissions: List<HelpSubmissionItem> = emptyList(),
+    val memberProfiles: List<MemberProfileSummary> = emptyList(),
+    val appUpdate: AppUpdateUiState = AppUpdateUiState(),
     val focusTimer: FocusTimerUiState = FocusTimerUiState(),
     val nowMillis: Long = System.currentTimeMillis(),
     val syncStatusMessage: String? = null,
@@ -81,12 +104,23 @@ data class MainUiState(
             val key = n.id.ifBlank { "${n.date}_${n.title}_${n.text}" }
             key !in prefs.seenNoticeIds
         }
+    val effectiveProfile: StudentProfile
+        get() {
+            val p = prefs.profile
+            return p.copy(
+                displayName = p.displayName.ifBlank { userDisplayName.ifBlank { userEmail.substringBefore("@").ifBlank { "GENESIS 22 Student" } } },
+                photoUrl = p.photoUrl.ifBlank { userPhotoUrl }
+            )
+        }
 }
 
 class MainViewModel(
     private val currentUserId: String,
     private val userEmail: String,
     private val userDisplayName: String,
+    private val userPhotoUrl: String,
+    private val installedVersionCode: Long,
+    private val installedVersionName: String,
     private val seedData: HubSeedData,
     private val prefsStore: PreferencesStore,
     private val repository: FirebaseHubRepository
@@ -97,6 +131,12 @@ class MainViewModel(
     private val _syncMessage = MutableStateFlow<String?>(null)
     private val _syncError = MutableStateFlow<String?>(null)
     private val _isSyncing = MutableStateFlow(false)
+    private val _updateState = MutableStateFlow(
+        AppUpdateUiState(
+            installedCode = installedVersionCode,
+            installedName = installedVersionName
+        )
+    )
 
     private var timerJob: Job? = null
 
@@ -136,19 +176,65 @@ class MainViewModel(
             emit(emptyList())
         }
 
+    private val myMemberProfileFlow = repository.observeMemberProfile(currentUserId)
+        .catch { error ->
+            val fsErr = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsErr == null && error is CancellationException) throw error
+            Log.w(TAG, "observeMemberProfile fallback", fsErr ?: error)
+            emit(null)
+        }
+
+    private val allMembersFlow = if (isAdminUser) {
+        repository.observeAllMemberProfiles()
+            .catch { error ->
+                val fsErr = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsErr == null && error is CancellationException) throw error
+                Log.w(TAG, "observeAllMemberProfiles error", fsErr ?: error)
+                emit(emptyList())
+            }
+    } else {
+        flowOf(emptyList())
+    }
+
     private val baseDataFlow = combine(
         prefsStore.prefsFlow,
         hubPublicFlow,
         workspaceFlow,
-        submissionsFlow
-    ) { prefs, hubPublic, cloudWs, submissions ->
+        submissionsFlow,
+        myMemberProfileFlow
+    ) { prefs, hubPublic, cloudWs, submissions, memberSummary ->
         val mergedPlanner = cloudWs?.planner ?: prefs.planner
         val mergedGpa = cloudWs?.gpa ?: prefs.gpa
         val mergedNotes = cloudWs?.scheduleNotes ?: prefs.scheduleNotes
+        val cloudProf = cloudWs?.profile
+        val localProf = prefs.profile
+        val resolvedProfile = StudentProfile(
+            displayName = localProf.displayName
+                .ifBlank { cloudProf?.displayName.orEmpty() }
+                .ifBlank { memberSummary?.displayName.orEmpty() }
+                .ifBlank { userDisplayName },
+            photoUrl = localProf.photoUrl
+                .ifBlank { cloudProf?.photoUrl.orEmpty() }
+                .ifBlank { cloudWs?.photoUrl.orEmpty() }
+                .ifBlank { memberSummary?.photoUrl.orEmpty() }
+                .ifBlank { userPhotoUrl },
+            regNo = localProf.regNo.ifBlank { cloudProf?.regNo.orEmpty() }.ifBlank { memberSummary?.regNo.orEmpty() },
+            bloodGroup = localProf.bloodGroup.ifBlank { cloudProf?.bloodGroup.orEmpty() }.ifBlank { memberSummary?.bloodGroup.orEmpty() },
+            homeDistrict = localProf.homeDistrict.ifBlank { cloudProf?.homeDistrict.orEmpty() }.ifBlank { memberSummary?.homeDistrict.orEmpty() },
+            residence = localProf.residence.ifBlank { cloudProf?.residence.orEmpty() }.ifBlank { memberSummary?.residence.orEmpty() },
+            phone = localProf.phone.ifBlank { cloudProf?.phone.orEmpty() }.ifBlank { memberSummary?.phone.orEmpty() },
+            bio = localProf.bio.ifBlank { cloudProf?.bio.orEmpty() }.ifBlank { memberSummary?.bio.orEmpty() },
+            batch = localProf.batch.ifBlank { cloudProf?.batch.orEmpty() }.ifBlank { "SUST 36th · GEB 22nd" }
+        )
         val effectivePrefs = prefs.copy(
             planner = mergedPlanner,
             gpa = mergedGpa,
-            scheduleNotes = mergedNotes
+            scheduleNotes = mergedNotes,
+            profile = resolvedProfile
         )
         Quadruple(effectivePrefs, hubPublic, submissions, cloudWs != null)
     }
@@ -159,7 +245,9 @@ class MainViewModel(
         _nowMillis,
         _syncMessage,
         _syncError,
-        _isSyncing
+        _isSyncing,
+        _updateState,
+        allMembersFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val base = values[0] as Quadruple<LocalPrefsSnapshot, com.example.data.remote.HubPublicLiveState?, List<HelpSubmissionItem>, Boolean>
@@ -168,6 +256,9 @@ class MainViewModel(
         val syncMsg = values[3] as String?
         val syncErr = values[4] as String?
         val syncing = values[5] as Boolean
+        val rawUpdate = values[6] as AppUpdateUiState
+        @Suppress("UNCHECKED_CAST")
+        val members = values[7] as List<MemberProfileSummary>
 
         val prefs = base.first
         val hubLive = base.second
@@ -181,11 +272,20 @@ class MainViewModel(
         val activeRoutine = hubLive?.routine?.takeIf { it.slots.isNotEmpty() } ?: seedData.routine
         val activeBusNotice = hubLive?.busNotice ?: seedData.busNotice
         val activeFunds = hubLive?.funds ?: seedData.funds
+        val cloudRel = hubLive?.appRelease
+        val bestRel = AppUpdateChecker.pickNewerRelease(cloudRel, rawUpdate.githubRelease)
+        val hasUpdate = AppUpdateChecker.isUpdateAvailable(installedVersionCode, installedVersionName, bestRel)
+        val mergedUpdateState = rawUpdate.copy(
+            cloudRelease = cloudRel,
+            latestRelease = bestRel,
+            updateAvailable = hasUpdate
+        )
 
         MainUiState(
             currentUserId = currentUserId,
             userEmail = userEmail,
             userDisplayName = userDisplayName,
+            userPhotoUrl = userPhotoUrl,
             isAdmin = isAdminUser,
             seed = seedData,
             prefs = prefs,
@@ -193,7 +293,10 @@ class MainViewModel(
             routine = activeRoutine,
             busNotice = activeBusNotice,
             funds = activeFunds,
+            cloudAppRelease = cloudRel,
             helpSubmissions = submissions,
+            memberProfiles = members,
+            appUpdate = mergedUpdateState,
             focusTimer = timer,
             nowMillis = now,
             syncStatusMessage = syncMsg,
@@ -207,12 +310,17 @@ class MainViewModel(
             currentUserId = currentUserId,
             userEmail = userEmail,
             userDisplayName = userDisplayName,
+            userPhotoUrl = userPhotoUrl,
             isAdmin = isAdminUser,
             seed = seedData,
             notices = seedData.notices,
             routine = seedData.routine,
             busNotice = seedData.busNotice,
-            funds = seedData.funds
+            funds = seedData.funds,
+            appUpdate = AppUpdateUiState(
+                installedCode = installedVersionCode,
+                installedName = installedVersionName
+            )
         )
     )
 
@@ -222,6 +330,40 @@ class MainViewModel(
                 delay(30_000L)
                 _nowMillis.value = System.currentTimeMillis()
             }
+        }
+        viewModelScope.launch {
+            autoProvisionUserProfile()
+        }
+        checkForAppUpdates(manual = false)
+    }
+
+    private suspend fun autoProvisionUserProfile() {
+        try {
+            val snap = prefsStore.prefsFlow.first()
+            val curProf = snap.profile
+            val emailPrefix = userEmail.substringBefore("@").trim()
+            val inferredName = curProf.displayName
+                .ifBlank { userDisplayName.trim() }
+                .ifBlank { emailPrefix }
+                .ifBlank { "GENESIS 22 Student" }
+            val inferredPhoto = curProf.photoUrl.ifBlank { userPhotoUrl }
+            val inferredReg = curProf.regNo.ifBlank {
+                Regex("""^(202\d{7})@""").find(userEmail)?.groupValues?.getOrNull(1).orEmpty()
+            }
+            val hydrated = curProf.copy(
+                displayName = inferredName,
+                photoUrl = inferredPhoto,
+                regNo = inferredReg
+            )
+            if (hydrated != curProf) {
+                prefsStore.setProfile(hydrated)
+            }
+            val versionLabel = "v$installedVersionName ($installedVersionCode)"
+            repository.ensureAndSyncMemberProfile(hydrated, versionLabel)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "autoProvisionUserProfile failed cleanly", e)
         }
     }
 
@@ -450,19 +592,141 @@ class MainViewModel(
 
     fun syncNow() {
         val p = uiState.value.prefs
+        val prof = uiState.value.effectiveProfile
         viewModelScope.launch {
-            pushWorkspaceToCloud(p.planner, p.gpa, p.scheduleNotes, userInitiated = true)
+            pushWorkspaceToCloud(p.planner, p.gpa, p.scheduleNotes, prof, userInitiated = true)
+            repository.ensureAndSyncMemberProfile(prof, "v$installedVersionName ($installedVersionCode)")
         }
+    }
+
+    fun saveProfile(
+        updated: StudentProfile,
+        syncToStudioCards: Boolean = true,
+        onDone: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val normalized = updated.copy(
+                displayName = updated.displayName.trim().ifBlank { userDisplayName.ifBlank { "GENESIS 22 Student" } },
+                photoUrl = updated.photoUrl.trim().ifBlank { userPhotoUrl }
+            )
+            prefsStore.setProfile(normalized)
+            if (syncToStudioCards) {
+                val curDna = uiState.value.prefs.dnaCard
+                prefsStore.setDnaCard(
+                    curDna.copy(
+                        name = normalized.displayName.uppercase(Locale.US),
+                        regNo = normalized.regNo.ifBlank { curDna.regNo },
+                        bloodGroup = normalized.bloodGroup.ifBlank { curDna.bloodGroup },
+                        homeDistrict = normalized.homeDistrict.ifBlank { curDna.homeDistrict },
+                        residence = normalized.residence.ifBlank { curDna.residence },
+                        mobile = normalized.phone.ifBlank { curDna.mobile }
+                    )
+                )
+                val curCover = uiState.value.prefs.coverMaker
+                prefsStore.setCoverMaker(
+                    curCover.copy(
+                        studentName = normalized.displayName,
+                        registrationNo = normalized.regNo.ifBlank { curCover.registrationNo }
+                    )
+                )
+            }
+            val p = uiState.value.prefs
+            val wsRes = repository.saveWorkspace(p.planner, p.gpa, p.scheduleNotes, normalized)
+            val memRes = repository.ensureAndSyncMemberProfile(
+                normalized,
+                "v$installedVersionName ($installedVersionCode)"
+            )
+            _isSyncing.value = false
+            val finalRes = if (memRes.isSuccess && wsRes.isSuccess) Result.success(Unit)
+            else Result.failure(memRes.exceptionOrNull() ?: wsRes.exceptionOrNull() ?: Exception("Profile save failed"))
+            finalRes.onSuccess {
+                _syncError.value = null
+                _syncMessage.value = if (uiState.value.isBn) "প্রোফাইল সেভ ও সিঙ্ক হয়েছে" else "Profile saved & synced to Cloud"
+            }.onFailure { err ->
+                _syncError.value = err.localizedMessage ?: "Profile sync failed"
+            }
+            onDone(finalRes)
+        }
+    }
+
+    fun checkForAppUpdates(manual: Boolean = true) {
+        viewModelScope.launch {
+            _updateState.update {
+                it.copy(
+                    isChecking = true,
+                    checkError = null,
+                    statusMessage = null,
+                    dialogDismissed = if (manual) false else it.dialogDismissed
+                )
+            }
+            val ghRes = AppUpdateChecker.fetchLatestGitHubRelease()
+            val nowTs = System.currentTimeMillis()
+            ghRes.onSuccess { ghRelease ->
+                val cloudRel = uiState.value.cloudAppRelease
+                val best = AppUpdateChecker.pickNewerRelease(cloudRel, ghRelease)
+                val hasUpdate = AppUpdateChecker.isUpdateAvailable(
+                    installedVersionCode,
+                    installedVersionName,
+                    best
+                )
+                val msg = if (manual) {
+                    if (hasUpdate && best != null) {
+                        if (uiState.value.isBn) "নতুন ভার্সন v${best.latestVersionName} পাওয়া গেছে!" else "Update v${best.latestVersionName} available!"
+                    } else {
+                        if (uiState.value.isBn) "আপনার অ্যাপটি একদম আপ-টু-ডেট (v$installedVersionName)" else "You are on the latest version (v$installedVersionName)"
+                    }
+                } else null
+
+                _updateState.update {
+                    it.copy(
+                        githubRelease = ghRelease,
+                        latestRelease = best,
+                        updateAvailable = hasUpdate,
+                        isChecking = false,
+                        lastCheckedMillis = nowTs,
+                        checkError = null,
+                        statusMessage = msg
+                    )
+                }
+            }.onFailure { err ->
+                val cloudRel = uiState.value.cloudAppRelease
+                val hasCloudUpdate = AppUpdateChecker.isUpdateAvailable(
+                    installedVersionCode,
+                    installedVersionName,
+                    cloudRel
+                )
+                _updateState.update {
+                    it.copy(
+                        latestRelease = cloudRel,
+                        updateAvailable = hasCloudUpdate,
+                        isChecking = false,
+                        lastCheckedMillis = nowTs,
+                        checkError = if (manual) (err.localizedMessage ?: "Could not reach GitHub Releases") else null,
+                        statusMessage = null
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _updateState.update { it.copy(dialogDismissed = true) }
+    }
+
+    fun openUpdateDialogAgain() {
+        _updateState.update { it.copy(dialogDismissed = false) }
     }
 
     private suspend fun pushWorkspaceToCloud(
         planner: PlannerState,
         gpa: GpaState,
         notes: Map<String, String>,
+        profile: StudentProfile = uiState.value.effectiveProfile,
         userInitiated: Boolean = false
     ) {
         if (userInitiated) _isSyncing.value = true
-        val res = repository.saveWorkspace(planner, gpa, notes)
+        val res = repository.saveWorkspace(planner, gpa, notes, profile)
         _isSyncing.value = false
         res.onSuccess {
             _syncError.value = null
@@ -576,7 +840,7 @@ class MainViewModel(
         val cur = uiState.value
         val updatedNotices = listOf(item) + cur.notices
         viewModelScope.launch {
-            val res = repository.publishHubPublicState(updatedNotices, cur.routine, cur.busNotice, cur.funds)
+            val res = repository.publishHubPublicState(updatedNotices, cur.routine, cur.busNotice, cur.funds, cur.cloudAppRelease)
             onDone(res)
         }
     }
@@ -590,7 +854,7 @@ class MainViewModel(
         val cur = uiState.value
         val banner = BusNoticeBanner(active = active, bannerTitle = title.trim(), bannerBody = body.trim(), updatedAt = nowIso)
         viewModelScope.launch {
-            val res = repository.publishHubPublicState(cur.notices, cur.routine, banner, cur.funds)
+            val res = repository.publishHubPublicState(cur.notices, cur.routine, banner, cur.funds, cur.cloudAppRelease)
             onDone(res)
         }
     }
@@ -614,7 +878,7 @@ class MainViewModel(
         val cur = uiState.value
         val nextFunds = cur.funds.copy(contributions = listOf(item) + cur.funds.contributions)
         viewModelScope.launch {
-            val res = repository.publishHubPublicState(cur.notices, cur.routine, cur.busNotice, nextFunds)
+            val res = repository.publishHubPublicState(cur.notices, cur.routine, cur.busNotice, nextFunds, cur.cloudAppRelease)
             onDone(res)
         }
     }
@@ -637,7 +901,7 @@ class MainViewModel(
         val cur = uiState.value
         val nextFunds = cur.funds.copy(expenses = listOf(item) + cur.funds.expenses)
         viewModelScope.launch {
-            val res = repository.publishHubPublicState(cur.notices, cur.routine, cur.busNotice, nextFunds)
+            val res = repository.publishHubPublicState(cur.notices, cur.routine, cur.busNotice, nextFunds, cur.cloudAppRelease)
             onDone(res)
         }
     }
@@ -650,7 +914,39 @@ class MainViewModel(
         val cur = uiState.value
         val nextFunds = cur.funds.copy(config = config)
         viewModelScope.launch {
-            val res = repository.publishHubPublicState(cur.notices, cur.routine, cur.busNotice, nextFunds)
+            val res = repository.publishHubPublicState(cur.notices, cur.routine, cur.busNotice, nextFunds, cur.cloudAppRelease)
+            onDone(res)
+        }
+    }
+
+    fun publishAppRelease(
+        versionCode: Long,
+        versionName: String,
+        releaseNotes: String,
+        downloadUrl: String,
+        mandatory: Boolean,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        if (!isAdminUser) {
+            onDone(Result.failure(IllegalStateException("Admin permission required")))
+            return
+        }
+        val release = AppReleaseInfo(
+            latestVersionCode = versionCode.coerceAtLeast(1L),
+            latestVersionName = versionName.trim().ifBlank { installedVersionName },
+            releaseNotes = releaseNotes.trim(),
+            downloadUrl = downloadUrl.trim().ifBlank { AppUpdateChecker.DEFAULT_APK_URL },
+            mandatory = mandatory,
+            source = "cloud"
+        )
+        val cur = uiState.value
+        viewModelScope.launch {
+            val res = repository.publishHubPublicState(cur.notices, cur.routine, cur.busNotice, cur.funds, release)
+            res.onSuccess {
+                _syncMessage.value = if (cur.isBn) "অ্যাপ আপডেট নোটিশ প্রকাশ হয়েছে!" else "App update v${release.latestVersionName} published!"
+            }.onFailure { err ->
+                _syncError.value = err.localizedMessage ?: "Failed to publish update"
+            }
             onDone(res)
         }
     }

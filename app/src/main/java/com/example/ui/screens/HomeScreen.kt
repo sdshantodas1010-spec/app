@@ -85,7 +85,8 @@ private data class WorkspaceShortcut(
 @Composable
 fun HomeScreen(
     uiState: MainUiState,
-    onNavigate: (AppRoute) -> Unit
+    onNavigate: (AppRoute) -> Unit,
+    onOpenUpdateDialog: () -> Unit = {}
 ) {
     val ext = GenesisThemeTokens.extended
     val cal = remember(uiState.nowMillis) {
@@ -161,6 +162,77 @@ fun HomeScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // App Update Banner if newer release detected
+            if (uiState.appUpdate.updateAvailable) {
+                item {
+                    HomeUpdateBanner(
+                        uiState = uiState,
+                        onOpenDialog = onOpenUpdateDialog
+                    )
+                }
+            }
+
+            // Auto-created Student Profile Welcome Strip
+            item {
+                val prof = uiState.effectiveProfile
+                ElevatedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigate(AppRoute.Profile) }
+                        .testTag("home_profile_strip")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StudentAvatar(
+                            photoUrl = prof.photoUrl,
+                            displayName = prof.displayName,
+                            size = 44.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = prof.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (prof.regNo.isNotBlank()) {
+                                    "Reg: ${prof.regNo} · ${prof.bloodGroup.ifBlank { prof.batch }}"
+                                } else {
+                                    uiState.t(
+                                        "Profile active via Google · Tap to add roll & blood group",
+                                        "প্রোফাইল তৈরি হয়েছে · রোল ও তথ্য যোগ করতে ট্যাপ করুন"
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = uiState.t("Profile", "প্রোফাইল"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Bus Alert if active
             val busBanner = uiState.busNotice
             if (busBanner != null && busBanner.active && busBanner.bannerTitle.isNotBlank()) {

@@ -14,4 +14,6 @@
     <string name="cd_sust_crest">SUST Institutional Crest</string>
     <string name="cd_batch_photo">GEB 22nd Batch Photo</string>
     <string name="cd_qr_code">Payment QR Code</string>
+    <string name="cd_profile_avatar">Open Student Profile</string>
+    <string name="cd_update_banner">App Update Available</string>
 </resources>

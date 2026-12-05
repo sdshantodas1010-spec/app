@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.content.Context
 import com.example.R
+import com.example.data.model.AppReleaseInfo
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.BusNoticeBanner
 import com.example.data.model.FundConfig
@@ -10,6 +11,7 @@ import com.example.data.model.FundExpense
 import com.example.data.model.FundsData
 import com.example.data.model.GpaState
 import com.example.data.model.HelpSubmissionItem
+import com.example.data.model.MemberProfileSummary
 import com.example.data.model.NoticeItem
 import com.example.data.model.PlannerExam
 import com.example.data.model.PlannerState
@@ -17,6 +19,7 @@ import com.example.data.model.PlannerTask
 import com.example.data.model.RoutineData
 import com.example.data.model.RoutineSlot
 import com.example.data.model.SavedSemester
+import com.example.data.model.StudentProfile
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -37,6 +40,8 @@ data class CloudWorkspaceData(
     val planner: PlannerState? = null,
     val gpa: GpaState? = null,
     val scheduleNotes: Map<String, String>? = null,
+    val profile: StudentProfile? = null,
+    val photoUrl: String = "",
     val updatedAtMillis: Long = 0L
 )
 
@@ -44,7 +49,8 @@ data class HubPublicLiveState(
     val notices: List<NoticeItem> = emptyList(),
     val routine: RoutineData? = null,
     val busNotice: BusNoticeBanner? = null,
-    val funds: FundsData? = null
+    val funds: FundsData? = null,
+    val appRelease: AppReleaseInfo? = null
 )
 
 class FirebaseHubRepository(
@@ -127,10 +133,124 @@ class FirebaseHubRepository(
         )
     }
 
+    fun observeMemberProfile(userId: String): Flow<MemberProfileSummary?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch" }
+        val docRef = db.collection("member_profiles").document(userId)
+        emitAll(
+            docRef.snapshots()
+                .map { snap -> parseMemberProfileSnapshot(snap) }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(fsErr ?: error, OperationType.GET, docRef.path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeAllMemberProfiles(): Flow<List<MemberProfileSummary>> = flow {
+        val uid = requireUserId()
+        val path = "member_profiles"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { qs ->
+                    qs.documents.mapNotNull { parseMemberProfileSnapshot(it) }
+                        .sortedByDescending { it.lastSeenMillis }
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(fsErr ?: error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun ensureAndSyncMemberProfile(
+        profile: StudentProfile,
+        appVersionLabel: String
+    ): Result<MemberProfileSummary> {
+        var path = "member_profiles"
+        return try {
+            val user = auth.currentUser
+                ?: error("User must be signed in with Google before syncing profile.")
+            val uid = user.uid
+            val email = (user.email ?: "").take(200)
+            val resolvedName = profile.displayName.trim()
+                .ifBlank { user.displayName.orEmpty().trim() }
+                .ifBlank { email.substringBefore("@") }
+                .ifBlank { "GENESIS 22 Student" }
+                .take(120)
+            val resolvedPhoto = profile.photoUrl.trim()
+                .ifBlank { user.photoUrl?.toString().orEmpty() }
+                .take(600)
+
+            val docRef = db.collection("member_profiles").document(uid)
+            path = docRef.path
+            val snap = docRef.get().await()
+
+            val commonFields = linkedMapOf<String, Any?>(
+                "uid" to uid,
+                "email" to email,
+                "displayName" to resolvedName,
+                "photoUrl" to resolvedPhoto,
+                "regNo" to profile.regNo.trim().take(40),
+                "bloodGroup" to profile.bloodGroup.trim().take(10),
+                "homeDistrict" to profile.homeDistrict.trim().take(60),
+                "residence" to profile.residence.trim().take(80),
+                "phone" to profile.phone.trim().take(30),
+                "bio" to profile.bio.trim().take(280),
+                "appVersion" to appVersionLabel.trim().take(40),
+                "lastSeenAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            if (snap.exists()) {
+                docRef.update(commonFields).await()
+            } else {
+                commonFields["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(commonFields).await()
+            }
+
+            Result.success(
+                MemberProfileSummary(
+                    uid = uid,
+                    email = email,
+                    displayName = resolvedName,
+                    photoUrl = resolvedPhoto,
+                    regNo = profile.regNo.trim().take(40),
+                    bloodGroup = profile.bloodGroup.trim().take(10),
+                    homeDistrict = profile.homeDistrict.trim().take(60),
+                    residence = profile.residence.trim().take(80),
+                    phone = profile.phone.trim().take(30),
+                    bio = profile.bio.trim().take(280),
+                    appVersion = appVersionLabel.trim().take(40),
+                    lastSeenMillis = System.currentTimeMillis()
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveWorkspace(
         planner: PlannerState,
         gpa: GpaState,
-        scheduleNotes: Map<String, String>
+        scheduleNotes: Map<String, String>,
+        profile: StudentProfile? = null
     ): Result<Unit> {
         var path = "students"
         return try {
@@ -138,7 +258,10 @@ class FirebaseHubRepository(
                 ?: error("User must be signed in with Google before saving workspace.")
             val uid = user.uid
             val email = user.email ?: ""
-            val displayName = user.displayName?.take(120)
+            val displayName = profile?.displayName?.trim()?.ifBlank { null }?.take(120)
+                ?: user.displayName?.take(120)
+            val photoUrl = profile?.photoUrl?.trim()?.ifBlank { null }?.take(600)
+                ?: user.photoUrl?.toString()?.take(600)
             val docRef = db.collection("students").document(uid)
             path = docRef.path
 
@@ -185,6 +308,20 @@ class FirebaseHubRepository(
                 )
             )
 
+            val profileMap = profile?.let { prof ->
+                mapOf(
+                    "displayName" to prof.displayName.trim().take(120),
+                    "photoUrl" to prof.photoUrl.trim().take(600),
+                    "regNo" to prof.regNo.trim().take(40),
+                    "bloodGroup" to prof.bloodGroup.trim().take(10),
+                    "homeDistrict" to prof.homeDistrict.trim().take(60),
+                    "residence" to prof.residence.trim().take(80),
+                    "phone" to prof.phone.trim().take(30),
+                    "bio" to prof.bio.trim().take(280),
+                    "batch" to prof.batch.trim().take(60)
+                )
+            }
+
             val safeNotes = scheduleNotes.entries.take(60).associate { it.key to it.value }
             val snap = docRef.get().await()
 
@@ -192,6 +329,8 @@ class FirebaseHubRepository(
                 val updatePayload = linkedMapOf<String, Any?>(
                     "email" to email,
                     "displayName" to displayName,
+                    "photoUrl" to photoUrl,
+                    "profile" to profileMap,
                     "planner" to plannerMap,
                     "gpa" to gpaMap,
                     "scheduleNotes" to safeNotes,
@@ -203,6 +342,8 @@ class FirebaseHubRepository(
                     "uid" to uid,
                     "email" to email,
                     "displayName" to displayName,
+                    "photoUrl" to photoUrl,
+                    "profile" to profileMap,
                     "planner" to plannerMap,
                     "gpa" to gpaMap,
                     "scheduleNotes" to safeNotes,
@@ -264,7 +405,8 @@ class FirebaseHubRepository(
         notices: List<NoticeItem>,
         routine: RoutineData?,
         busNotice: BusNoticeBanner?,
-        funds: FundsData?
+        funds: FundsData?,
+        appRelease: AppReleaseInfo? = null
     ): Result<Unit> {
         val path = "hub_public/live_state"
         return try {
@@ -346,11 +488,23 @@ class FirebaseHubRepository(
                 )
             }
 
+            val releaseMap = appRelease?.let { rel ->
+                mapOf(
+                    "latestVersionCode" to rel.latestVersionCode,
+                    "latestVersionName" to rel.latestVersionName.trim().take(32),
+                    "releaseNotes" to rel.releaseNotes.trim().take(600),
+                    "downloadUrl" to rel.downloadUrl.trim().take(400),
+                    "mandatory" to rel.mandatory,
+                    "source" to rel.source.trim().take(24)
+                )
+            }
+
             val payload = linkedMapOf<String, Any?>(
                 "notices" to noticeList,
                 "routine" to routineMap,
                 "busNotice" to busNoticeMap,
                 "funds" to fundsMap,
+                "appRelease" to releaseMap,
                 "updatedByUid" to uid,
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
@@ -446,12 +600,50 @@ class FirebaseHubRepository(
             k to s
         }?.toMap()
 
+        val profileMap = data["profile"] as? Map<String, Any?>
+        val profile = profileMap?.let { p ->
+            StudentProfile(
+                displayName = p["displayName"] as? String ?: (data["displayName"] as? String ?: ""),
+                photoUrl = p["photoUrl"] as? String ?: (data["photoUrl"] as? String ?: ""),
+                regNo = p["regNo"] as? String ?: "",
+                bloodGroup = p["bloodGroup"] as? String ?: "",
+                homeDistrict = p["homeDistrict"] as? String ?: "",
+                residence = p["residence"] as? String ?: "",
+                phone = p["phone"] as? String ?: "",
+                bio = p["bio"] as? String ?: "",
+                batch = p["batch"] as? String ?: "SUST 36th · GEB 22nd"
+            )
+        }
+
         val ts = snap.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
         return CloudWorkspaceData(
             planner = planner,
             gpa = gpa,
             scheduleNotes = notes,
+            profile = profile,
+            photoUrl = data["photoUrl"] as? String ?: "",
             updatedAtMillis = (ts?.seconds ?: 0L) * 1000L
+        )
+    }
+
+    private fun parseMemberProfileSnapshot(snap: DocumentSnapshot): MemberProfileSummary? {
+        if (!snap.exists()) return null
+        val data = snap.data ?: return null
+        val lastSeenTs = snap.getTimestamp("lastSeenAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            ?: snap.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        return MemberProfileSummary(
+            uid = data["uid"] as? String ?: snap.id,
+            email = data["email"] as? String ?: "",
+            displayName = data["displayName"] as? String ?: "",
+            photoUrl = data["photoUrl"] as? String ?: "",
+            regNo = data["regNo"] as? String ?: "",
+            bloodGroup = data["bloodGroup"] as? String ?: "",
+            homeDistrict = data["homeDistrict"] as? String ?: "",
+            residence = data["residence"] as? String ?: "",
+            phone = data["phone"] as? String ?: "",
+            bio = data["bio"] as? String ?: "",
+            appVersion = data["appVersion"] as? String ?: "",
+            lastSeenMillis = (lastSeenTs?.seconds ?: 0L) * 1000L
         )
     }
 
@@ -564,11 +756,25 @@ class FirebaseHubRepository(
             FundsData(config = cfg, contributions = contribs, expenses = expenses)
         }
 
+        val releaseMap = data["appRelease"] as? Map<String, Any?>
+        val appRelease = releaseMap?.let { r ->
+            AppReleaseInfo(
+                latestVersionCode = (r["latestVersionCode"] as? Number)?.toLong() ?: 1L,
+                latestVersionName = r["latestVersionName"] as? String ?: "1.0",
+                releaseNotes = r["releaseNotes"] as? String ?: "",
+                downloadUrl = r["downloadUrl"] as? String
+                    ?: "https://github.com/sdshantodas1010-spec/app/releases/download/v1.0-latest/GENESIS-22.apk",
+                mandatory = r["mandatory"] as? Boolean ?: false,
+                source = r["source"] as? String ?: "cloud"
+            )
+        }
+
         return HubPublicLiveState(
             notices = notices,
             routine = routine,
             busNotice = busNotice,
-            funds = funds
+            funds = funds,
+            appRelease = appRelease
         )
     }
 }

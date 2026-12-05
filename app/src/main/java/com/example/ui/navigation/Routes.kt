@@ -15,6 +15,7 @@ sealed interface AppRoute {
     @Serializable data object Teachers : AppRoute
     @Serializable data object Community : AppRoute
     @Serializable data object Gallery : AppRoute
+    @Serializable data object Profile : AppRoute
     @Serializable data object Settings : AppRoute
 }
 
