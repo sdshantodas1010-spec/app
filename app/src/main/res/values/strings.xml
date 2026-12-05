@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">GENESIS 22</string>
+    <string name="app_subtitle">SUST 36th · GEB 22nd Batch</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_in_subtitle">Sync your planner, GPA history, attendance &amp; department notices securely across devices.</string>
+    <string name="continue_offline">Explore Offline Mode</string>
+    <string name="search_hint">Search courses, teachers, bus stops…</string>
+    <string name="cd_app_logo">GENESIS 22 Batch Crest</string>
+    <string name="cd_hero_banner">GENESIS 22 batch in front of Academic Building-B, SUST</string>
+    <string name="cd_notifications">Notifications</string>
+    <string name="cd_search">Global Search</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_sust_crest">SUST Institutional Crest</string>
+    <string name="cd_batch_photo">GEB 22nd Batch Photo</string>
+    <string name="cd_qr_code">Payment QR Code</string>
+</resources>
