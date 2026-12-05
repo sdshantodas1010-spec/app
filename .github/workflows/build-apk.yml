@@ -29,12 +29,25 @@ jobs:
         run: |
           chmod +x gradlew
           mkdir -p ~/.android
+          EXPECTED_SHA1="69:B8:2E:83:75:39:DA:A8:1B:74:FD:D5:2B:B9:B0:48:C7:66:4D:DC"
+
           if [ -f debug.keystore ]; then
             cp debug.keystore ~/.android/debug.keystore
           elif [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > ~/.android/debug.keystore
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > ~/.android/debug.keystore
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
+          fi
+
+          if [ ! -s ~/.android/debug.keystore ]; then
+            echo "::error::debug.keystore missing! Google Sign-In will fail without the matching keystore. Copy debug.keystore.base64 from AI Studio and add it as GitHub Secret DEBUG_KEYSTORE_BASE64 (Repo Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+
+          ACTUAL_SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -oE 'SHA1:[[:space:]]*[0-9A-Fa-f:]+' | head -n1 | sed 's/SHA1:[[:space:]]*//')
+          echo "Restored debug.keystore SHA1: $ACTUAL_SHA1"
+          if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::warning::Restored keystore SHA1 ($ACTUAL_SHA1) differs from AI Studio SHA1 ($EXPECTED_SHA1). Make sure $ACTUAL_SHA1 is added in Firebase Console -> Project Settings -> Your apps -> Add fingerprint."
           fi
 
           if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
@@ -64,8 +77,13 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon --console=plain
 
-      - name: Rename APK for sharing
-        run: cp app/build/outputs/apk/debug/app-debug.apk GENESIS-22.apk
+      - name: Rename and verify APK signature
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk GENESIS-22.apk
+          APKSIGNER=$(ls -1 "${ANDROID_HOME}"/build-tools/*/apksigner 2>/dev/null | tail -n1 || true)
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs GENESIS-22.apk
+          fi
 
       - name: Upload GENESIS-22 APK Artifact
         uses: actions/upload-artifact@v4
