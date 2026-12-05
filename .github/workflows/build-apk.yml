@@ -45,7 +45,10 @@ jobs:
           fi
 
           ACTUAL_SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -oE 'SHA1:[[:space:]]*[0-9A-Fa-f:]+' | head -n1 | sed 's/SHA1:[[:space:]]*//')
+          ACTUAL_SHA256=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -oE 'SHA256:[[:space:]]*[0-9A-Fa-f:]+' | head -n1 | sed 's/SHA256:[[:space:]]*//')
           echo "Restored debug.keystore SHA1: $ACTUAL_SHA1"
+          echo "Restored debug.keystore SHA256: $ACTUAL_SHA256"
+          echo "RESTORED_SHA1_HEX=$(printf '%s' "$ACTUAL_SHA1" | tr -d ':' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
           if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
             echo "::warning::Restored keystore SHA1 ($ACTUAL_SHA1) differs from AI Studio SHA1 ($EXPECTED_SHA1). Make sure $ACTUAL_SHA1 is added in Firebase Console -> Project Settings -> Your apps -> Add fingerprint."
           fi
@@ -82,7 +85,12 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk GENESIS-22.apk
           APKSIGNER=$(ls -1 "${ANDROID_HOME}"/build-tools/*/apksigner 2>/dev/null | tail -n1 || true)
           if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs GENESIS-22.apk
+            CERT_OUT=$("$APKSIGNER" verify --print-certs GENESIS-22.apk)
+            echo "$CERT_OUT"
+            if ! echo "$CERT_OUT" | grep -qi "$RESTORED_SHA1_HEX"; then
+              echo "::error::Built APK signature does not match restored keystore ($RESTORED_SHA1_HEX)!"
+              exit 1
+            fi
           fi
 
       - name: Upload GENESIS-22 APK Artifact
@@ -99,3 +107,4 @@ jobs:
           name: GENESIS 22 Android App (APK)
           body: Direct APK download for GENESIS 22 (SUST GEB 22nd Batch). Download GENESIS-22.apk below and install on Android.
           files: GENESIS-22.apk
+          overwrite_files: true

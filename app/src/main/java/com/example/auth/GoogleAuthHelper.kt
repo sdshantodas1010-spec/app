@@ -3,6 +3,8 @@ package com.example.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -31,11 +33,34 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.security.MessageDigest
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+fun getAppSigningSha1(context: Context): String = try {
+    val pm = context.packageManager
+    val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+    } else {
+        @Suppress("DEPRECATION")
+        val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+        @Suppress("DEPRECATION")
+        info.signatures?.firstOrNull()?.toByteArray()
+    }
+    if (sigBytes == null) {
+        "unavailable"
+    } else {
+        MessageDigest.getInstance("SHA-1")
+            .digest(sigBytes)
+            .joinToString(":") { "%02X".format(it) }
+    }
+} catch (_: Exception) {
+    "unavailable"
 }
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
@@ -100,7 +125,7 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: (String) -> Unit = {}
 ) {
     val clientId = try {
         context.getString(R.string.default_web_client_id)
@@ -120,6 +145,7 @@ fun onGoogleSignInClicked(
         .build()
 
     scope.launch {
+        val sha1 = getAppSigningSha1(activity)
         try {
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -131,27 +157,22 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val detail = e.errorMessage?.toString() ?: e.message ?: "Dismissed by Play Services"
+            onAuthCancelled("Cancelled: $detail\nApp SHA-1: $sha1")
         } catch (e: NoCredentialException) {
             Log.e("Auth", "No Google credential available", e)
             onAuthError(
-                "No Google account available on this device or Play Services credential unavailable. " +
-                    "Please check that a Google account is signed in on your phone and Google Play Services is updated."
+                "No Google account/credential found (${e.errorMessage ?: e.message ?: "NoCredential"}).\nApp SHA-1: $sha1"
             )
         } catch (e: GetCredentialException) {
             Log.e("Auth", "Google Sign-In CredentialManager error (${e.type})", e)
             val rawMsg = e.errorMessage?.toString() ?: e.localizedMessage ?: e.type
-            val hint = if (rawMsg.contains("28444") || rawMsg.contains("10:") || rawMsg.contains("developer", ignoreCase = true)) {
-                "APK signing SHA-1 mismatch with Firebase OAuth config. ($rawMsg)"
-            } else {
-                rawMsg
-            }
-            onAuthError(hint)
+            onAuthError("${e.type}: $rawMsg\nApp SHA-1: $sha1")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            onAuthError("${e::class.simpleName}: ${e.localizedMessage ?: "Sign in failed"}\nApp SHA-1: $sha1")
         }
     }
 }
