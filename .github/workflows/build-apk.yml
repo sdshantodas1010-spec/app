@@ -78,17 +78,37 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon --console=plain
+        run: |
+          ./gradlew assembleDebug --no-daemon --console=plain \
+            -Pandroid.injected.signing.store.file="$HOME/.android/debug.keystore" \
+            -Pandroid.injected.signing.store.password=android \
+            -Pandroid.injected.signing.key.alias=androiddebugkey \
+            -Pandroid.injected.signing.key.password=android
 
       - name: Rename and verify APK signature
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk GENESIS-22.apk
           APKSIGNER=$(ls -1 "${ANDROID_HOME}"/build-tools/*/apksigner 2>/dev/null | tail -n1 || true)
-          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools!"
+            exit 1
+          fi
+          CERT_OUT=$("$APKSIGNER" verify --print-certs GENESIS-22.apk || true)
+          echo "Initial APK certs:"
+          echo "$CERT_OUT"
+          if ! echo "$CERT_OUT" | grep -qi "$RESTORED_SHA1_HEX"; then
+            echo "Re-signing GENESIS-22.apk with restored ~/.android/debug.keystore..."
+            "$APKSIGNER" sign \
+              --ks "$HOME/.android/debug.keystore" \
+              --ks-key-alias androiddebugkey \
+              --ks-pass pass:android \
+              --key-pass pass:android \
+              GENESIS-22.apk
             CERT_OUT=$("$APKSIGNER" verify --print-certs GENESIS-22.apk)
+            echo "Final APK certs:"
             echo "$CERT_OUT"
             if ! echo "$CERT_OUT" | grep -qi "$RESTORED_SHA1_HEX"; then
-              echo "::error::Built APK signature does not match restored keystore ($RESTORED_SHA1_HEX)!"
+              echo "::error::Built APK signature still does not match restored keystore ($RESTORED_SHA1_HEX)!"
               exit 1
             fi
           fi
